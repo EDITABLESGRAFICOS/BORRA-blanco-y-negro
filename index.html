@@ -1,283 +1,271 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <title>TRANSPIFY 2.0</title>
-  <style>
-    body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: #1a1a1a;
-      color: #f0f0f0;
-      padding: 30px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
+<meta charset="UTF-8">
+<title>TRANSPIFY 2.0 · DTF 300DPI</title>
+<style>
+body{
+font-family:'Segoe UI';
+background:#1a1a1a;
+color:#f0f0f0;
+padding:30px;
+display:flex;
+flex-direction:column;
+align-items:center;
+}
 
-    /* ===== App Title ===== */
-    .app-title {
-      text-align: center;
-      margin-bottom: 24px;
-    }
+.controls{
+width:420px;
+background:#1e1e1e;
+padding:20px;
+border-radius:14px;
+display:flex;
+flex-direction:column;
+gap:14px;
+}
 
-    .app-title h1 {
-      margin: 0;
-      color: #00ff99;
-      letter-spacing: 2px;
-    }
+.options{display:flex;gap:10px;}
 
-    .app-title small {
-      display: block;
-      margin-top: 6px;
-      opacity: 0.6;
-    }
+.field{
+flex:1;
+display:flex;
+flex-direction:column;
+gap:4px;
+}
 
-    /* ===== Controls ===== */
-    .controls {
-      width: 400px;
-      background: #1e1e1e;
-      padding: 20px;
-      border-radius: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      box-shadow: 0 10px 30px rgba(0,0,0,.4);
-    }
+.actions{display:flex;gap:10px;}
 
-    .upload-box input {
-      display: none;
-    }
+button{
+flex:1;
+padding:12px;
+border-radius:10px;
+border:none;
+cursor:pointer;
+font-weight:600;
+}
 
-    .upload-btn {
-      display: block;
-      padding: 14px;
-      border-radius: 10px;
-      background: #2a2a2a;
-      border: 1px dashed #444;
-      cursor: pointer;
-      font-weight: 600;
-      text-align: center;
-      transition: .2s;
-    }
+.primary{background:#00c853;color:#000;}
+.secondary{background:#2a2a2a;color:#fff;}
 
-    .upload-btn:hover {
-      background: #333;
-      border-color: #666;
-    }
+canvas{
+border:2px solid #00ff99;
+max-width:400px;
+background-image:
+linear-gradient(45deg, rgba(204,204,204,0.3) 25%, transparent 25%),
+linear-gradient(-45deg, rgba(204,204,204,0.3) 25%, transparent 25%),
+linear-gradient(45deg, transparent 75%, rgba(204,204,204,0.3) 75%),
+linear-gradient(-45deg, transparent 75%, rgba(204,204,204,0.3) 75%);
+background-size:20px 20px;
+}
+#canvas-after{
+background-color: #00ff99; /* verde flúor base */
+background-image:
+linear-gradient(45deg, rgba(0,0,0,0.08) 25%, transparent 25%),
+linear-gradient(-45deg, rgba(0,0,0,0.08) 25%, transparent 25%),
+linear-gradient(45deg, transparent 75%, rgba(0,0,0,0.08) 75%),
+linear-gradient(-45deg, transparent 75%, rgba(0,0,0,0.08) 75%);
+background-size:20px 20px;
+background-position:0 0,0 10px,10px -10px,-10px 0;
+}
+.canvas-container{
+display:flex;
+gap:20px;
+margin-top:20px;
+}
 
-    /* ===== Options: lado a lado ===== */
-    .options {
-      display: flex;
-      gap: 12px;
-    }
-
-    .field {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .field label {
-      font-size: 13px;
-      opacity: .8;
-    }
-
-    select,
-    input[type="range"] {
-      width: 100%;
-    }
-
-    /* ===== Actions ===== */
-    .actions {
-      display: flex;
-      gap: 10px;
-    }
-
-    button {
-      flex: 1;
-      padding: 12px;
-      border-radius: 10px;
-      border: none;
-      cursor: pointer;
-      font-weight: 600;
-    }
-
-    button.primary {
-      background: #00c853;
-      color: #000;
-    }
-
-    button.secondary {
-      background: #2a2a2a;
-      color: #fff;
-    }
-
-    button:hover {
-      filter: brightness(1.1);
-    }
-
-    /* ===== Canvas ===== */
-    .canvas-container {
-      display: flex;
-      gap: 20px;
-      margin-top: 28px;
-    }
-
-    canvas {
-      border: 2px solid #00ff99;
-      max-width: 400px;
-      /* Checker gris por defecto */
-      background-image:
-        linear-gradient(45deg, rgba(204,204,204,0.3) 25%, transparent 25%),
-        linear-gradient(-45deg, rgba(204,204,204,0.3) 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, rgba(204,204,204,0.3) 75%),
-        linear-gradient(-45deg, transparent 75%, rgba(204,204,204,0.3) 75%);
-      background-size: 20px 20px;
-      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
-    }
-
-    /* Segundo canvas: verde flúor ligero */
-    #canvas-after {
-      background-image:
-        linear-gradient(45deg, rgba(0,255,153,0.18) 25%, transparent 25%),
-        linear-gradient(-45deg, rgba(0,255,153,0.18) 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, rgba(0,255,153,0.18) 75%),
-        linear-gradient(-45deg, transparent 75%, rgba(0,255,153,0.18) 75%);
-    }
-
-    .label-canvas {
-      text-align: center;
-      margin-top: 6px;
-      font-weight: bold;
-      color: #00ff99;
-    }
-
-    /* ===== Leyenda ===== */
-    .legend {
-      margin-top: 14px;
-      font-size: 13px;
-      color: #00ff99;
-      opacity: 0.8;
-      text-align: center;
-    }
-
-  </style>
+</style>
 </head>
+
 <body>
 
-<header class="app-title">
-  <h1>TRANSPIFY 2.0</h1>
-  <small>by editablesgraficos · Quita color negro o blanco</small>
-</header>
-
+<h1>TRANSPIFY 2.0 · EXPORT DTF 300DPI</h1>
+<p style="font-size:12px; opacity:0.7;">
+Es una herramienta diseñada para Eliminar automáticamente colores negros o blancos creando transparencia real.</br>
+Tambien escala el diseño al ancho en cm que tu especifiques. Y lo podras exportar en PNG a 300dpi listo para imprimir.
+</p>
 <div class="controls">
 
-  <!-- CARGA DE IMAGEN -->
-  <div class="upload-box">
-    <label for="upload" class="upload-btn">Cargar imagen</label>
-    <input type="file" id="upload" accept="image/png,image/jpeg">
-  </div>
+<input type="file" id="upload" accept="image/png,image/jpeg">
 
-  <!-- OPCIONES: lado a lado -->
-  <div class="options">
-    <div class="field">
-      <label for="mode">Modo</label>
-      <select id="mode">
-        <option value="black">Quitar negro</option>
-        <option value="white">Quitar blanco</option>
-      </select>
-    </div>
+<div class="options">
 
-    <div class="field">
-      <label for="tolerance">Tolerancia <span id="tolValue">20</span></label>
-      <input type="range" id="tolerance" min="0" max="80" value="20">
-    </div>
-  </div>
+<div class="field">
+<label>Modo</label>
+<select id="mode">
+<option value="black">Quitar negro</option>
+<option value="white">Quitar blanco</option>
+</select>
+</div>
 
-  <!-- ACCIONES -->
-  <div class="actions">
-    <button id="process" class="primary">Procesar</button>
-    <button id="download" class="secondary">Descargar PNG</button>
-  </div>
+<div class="field">
+<label>Tolerancia</label>
+<input type="range" id="tolerance" min="0" max="80" value="50">
+</div>
+
+<div class="field">
+<label>Ancho final (cm)</label>
+<input type="number" id="widthCm" value="30">
+</div>
+
+</div>
+
+<div class="actions">
+<button id="process" class="primary">Procesar</button>
+<button id="download" class="secondary">Descargar PNG 300DPI</button>
+</div>
 
 </div>
 
 <div class="canvas-container">
-  <div>
-    <canvas id="canvas-before"></canvas>
-    <div class="label-canvas">Antes</div>
-  </div>
-  <div>
-    <canvas id="canvas-after"></canvas>
-    <div class="label-canvas">Después</div>
-  </div>
+<canvas id="canvas-before"></canvas>
+<canvas id="canvas-after"></canvas>
 </div>
 
-<div class="legend">Fondo verde indica transparencia</div>
-
 <script>
-const upload = document.getElementById('upload');
-const canvasBefore = document.getElementById('canvas-before');
-const ctxBefore = canvasBefore.getContext('2d');
-const canvasAfter = document.getElementById('canvas-after');
-const ctxAfter = canvasAfter.getContext('2d');
-const toleranceInput = document.getElementById('tolerance');
-const tolValue = document.getElementById('tolValue');
-const modeSelect = document.getElementById('mode');
-let img = new Image();
 
-toleranceInput.addEventListener('input', () => {
-  tolValue.textContent = toleranceInput.value;
+const upload=document.getElementById('upload');
+const canvasBefore=document.getElementById('canvas-before');
+const ctxBefore=canvasBefore.getContext('2d');
+const canvasAfter=document.getElementById('canvas-after');
+const ctxAfter=canvasAfter.getContext('2d');
+const toleranceInput=document.getElementById('tolerance');
+const modeSelect=document.getElementById('mode');
+
+let img=new Image();
+
+upload.addEventListener('change',e=>{
+const file=e.target.files[0];
+if(!file)return;
+const reader=new FileReader();
+reader.onload=ev=>img.src=ev.target.result;
+reader.readAsDataURL(file);
 });
 
-upload.addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => img.src = ev.target.result;
-  reader.readAsDataURL(file);
-});
+img.onload=()=>{
+canvasBefore.width=img.width;
+canvasBefore.height=img.height;
+ctxBefore.drawImage(img,0,0);
+}
 
-img.onload = () => {
-  canvasBefore.width = canvasAfter.width = img.width;
-  canvasBefore.height = canvasAfter.height = img.height;
-  ctxBefore.drawImage(img, 0, 0);
-  ctxAfter.drawImage(img, 0, 0);
-};
+document.getElementById('process').onclick=()=>{
 
-document.getElementById('process').onclick = () => {
-  const tolerance = Number(toleranceInput.value);
-  const mode = modeSelect.value;
-  const imageData = ctxBefore.getImageData(0, 0, canvasBefore.width, canvasBefore.height);
-  const data = imageData.data;
+const tolerance=Number(toleranceInput.value);
+const mode=modeSelect.value;
+const widthCm=Number(document.getElementById('widthCm').value);
 
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i];
-    const g = data[i + 1];
-    const b = data[i + 2];
+const DPI=300;
+const targetWidthPx=Math.round((widthCm/2.54)*DPI);
+const ratio=img.height/img.width;
+const targetHeightPx=Math.round(targetWidthPx*ratio);
 
-    if (mode === 'black') {
-      if (r < tolerance && g < tolerance && b < tolerance) {
-        data[i + 3] = 0;
-      }
-    } else {
-      if (r > 255 - tolerance && g > 255 - tolerance && b > 255 - tolerance) {
-        data[i + 3] = 0;
-      }
-    }
-  }
+canvasAfter.width=targetWidthPx;
+canvasAfter.height=targetHeightPx;
 
-  ctxAfter.putImageData(imageData, 0, 0);
-};
+ctxAfter.drawImage(img,0,0,targetWidthPx,targetHeightPx);
 
-document.getElementById('download').onclick = () => {
-  const link = document.createElement('a');
-  link.download = 'resultado.png';
-  link.href = canvasAfter.toDataURL('image/png');
-  link.click();
-};
+let imageData=ctxAfter.getImageData(0,0,targetWidthPx,targetHeightPx);
+let data=imageData.data;
+
+for(let i=0;i<data.length;i+=4){
+let r=data[i];
+let g=data[i+1];
+let b=data[i+2];
+
+if(mode==="black"){
+if(r<tolerance && g<tolerance && b<tolerance){
+data[i+3]=0;
+}
+}else{
+if(r>255-tolerance && g>255-tolerance && b>255-tolerance){
+data[i+3]=0;
+}
+}
+}
+
+ctxAfter.putImageData(imageData,0,0);
+}
+
+function setPNG300DPI(dataURL){
+
+const binary=atob(dataURL.split(',')[1]);
+const len=binary.length;
+const bytes=new Uint8Array(len);
+
+for(let i=0;i<len;i++){
+bytes[i]=binary.charCodeAt(i);
+}
+
+function crc32(buf){
+let table=window.crcTable||(window.crcTable=function(){
+let c,table=[];
+for(let n=0;n<256;n++){
+c=n;
+for(let k=0;k<8;k++){
+c=((c&1)?(0xEDB88320^(c>>>1)):(c>>>1));
+}
+table[n]=c;
+}
+return table;
+})();
+let crc=-1;
+for(let i=0;i<buf.length;i++){
+crc=(crc>>>8)^table[(crc^buf[i])&0xFF];
+}
+return (crc^(-1))>>>0;
+}
+
+const ppm=11811;
+
+const physData=new Uint8Array([
+(ppm>>24)&255,(ppm>>16)&255,(ppm>>8)&255,ppm&255,
+(ppm>>24)&255,(ppm>>16)&255,(ppm>>8)&255,ppm&255,
+1
+]);
+
+const type=new Uint8Array([112,72,89,115]);
+
+const chunk=new Uint8Array(4+4+9+4);
+
+chunk[0]=0;chunk[1]=0;chunk[2]=0;chunk[3]=9;
+chunk.set(type,4);
+chunk.set(physData,8);
+
+let crcBuf=new Uint8Array(4+9);
+crcBuf.set(type,0);
+crcBuf.set(physData,4);
+
+let crc=crc32(crcBuf);
+
+chunk[17]=(crc>>24)&255;
+chunk[18]=(crc>>16)&255;
+chunk[19]=(crc>>8)&255;
+chunk[20]=crc&255;
+
+const output=new Uint8Array(bytes.length+chunk.length);
+
+output.set(bytes.slice(0,33),0);
+output.set(chunk,33);
+output.set(bytes.slice(33),33+chunk.length);
+
+return "data:image/png;base64,"+btoa(
+Array.from(output).map(b=>String.fromCharCode(b)).join('')
+);
+}
+
+document.getElementById('download').onclick=()=>{
+
+let dataURL=canvasAfter.toDataURL('image/png');
+let fixed=setPNG300DPI(dataURL);
+
+const link=document.createElement('a');
+link.href=fixed;
+link.download='DTF_300dpi.png';
+document.body.appendChild(link);
+link.click();
+document.body.removeChild(link);
+
+}
+
 </script>
-
 </body>
 </html>
