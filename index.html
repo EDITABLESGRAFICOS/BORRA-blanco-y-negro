@@ -6,6 +6,8 @@
 <title>Borra blanco y negro · EDITABLESGRAFICOS</title>
 <meta name="description" content="Quita el fondo negro o blanco de un diseño con bordes limpios y exporta un PNG transparente a 300 dpi listo para DTF.">
 <link rel="icon" type="image/png" href="assets/favicon.png">
+<!-- Activa el modo multihilo de la IA en GitHub Pages (si el equipo no tiene WebGPU) -->
+<script src="coi-serviceworker.js"></script>
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#121214);--ink:light-dark(#111114,#f1f1f3);--mute:light-dark(#5d5d66,#a3a3ad);--line:light-dark(#e3e3e8,#2c2c33);--card:light-dark(#f4f4f6,#1b1b1f);--acc:#3fae16;--warn:#e4002b}
 *{box-sizing:border-box;min-width:0}
@@ -58,6 +60,7 @@ aside{display:grid;gap:14px}
 .panel h2{font-size:17px;font-weight:800;margin-bottom:10px}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
 .seg.four{grid-template-columns:repeat(4,1fr)}
+.view.picking,.view.picking *{cursor:crosshair!important}
 .seg.three{grid-template-columns:repeat(3,1fr)}.seg.three button{min-height:42px;font-size:14px}
 .panel.off{opacity:.5}.panel.off .note{display:block}.note{display:none;font-size:13px;font-weight:700;color:var(--ink);margin:6px 0 0}
 .seg button{min-height:48px;border:0;background:transparent;cursor:pointer;font-weight:800;line-height:1.1}
@@ -124,13 +127,21 @@ footer b{color:#fff}
   <aside>
     <div class="panel">
       <h2>¿Qué color es el fondo?</h2>
-      <div class="seg" role="group" aria-label="Color a quitar" id="modeSeg">
+      <div class="seg three" role="group" aria-label="Color a quitar" id="modeSeg">
         <button data-m="black" aria-pressed="true">Negro<small>quitar negro</small></button>
         <button data-m="white" aria-pressed="false">Blanco<small>quitar blanco</small></button>
+        <button data-m="color" aria-pressed="false">Otro<small>elegir color</small></button>
+      </div>
+      <div id="colorRow" hidden>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+          <input id="bgColor" type="color" value="#2e7d32" aria-label="Color del fondo">
+          <button class="btn ghost" id="pick" type="button" style="flex:1;min-height:40px">Cuentagotas</button>
+        </div>
+        <p class="hint">Toca «Cuentagotas» y haz clic sobre el fondo en la vista previa. Al elegir «Otro» se propone el color que más aparece en el borde de la imagen.</p>
       </div>
       <label class="row" for="tol">Tolerancia <output id="tolO">50</output></label>
       <input id="tol" type="range" min="0" max="120" value="50">
-      <p class="hint">Más alta borra también los grises cercanos al negro (o al blanco).</p>
+      <p class="hint">Más alta borra también los tonos cercanos al color del fondo.</p>
       <label class="row">Solo el fondo <input id="onlyBg" type="checkbox" checked></label>
       <p class="hint">Borra solo el color conectado con los bordes de la imagen y respeta el que está dentro del diseño (contornos, ojos, letras). Desactívalo para borrarlo en toda la imagen.</p>
     </div>
@@ -171,6 +182,8 @@ footer b{color:#fff}
         <button data-w="9">Bolsillo 9</button><button data-w="25">Pecho 25</button><button data-w="30">Frente 30</button><button data-w="40">Espalda 40</button>
       </div>
       <dl class="sum" id="sum"></dl>
+      <label class="row">Mejorar con IA al agrandar <input id="ai" type="checkbox"></label>
+      <p class="hint" id="aiInfo">Antes de llevar el diseño a cm, Real-ESRGAN reconstruye bordes y detalles en lugar de estirarlo. Se nota cuando la imagen se agranda más de 1,5 veces.</p>
       <p class="warn" id="warn" hidden></p>
       <button class="btn acc" id="dl" style="width:100%" disabled>Descargar PNG 300 dpi</button>
       <p class="hint">PNG transparente sin semitransparencias: cada píxel es 100% visible o 100% transparente.</p>
@@ -208,7 +221,7 @@ function fromBlob(b, name) {
   if (!b || !/^image\//.test(b.type)) { msg('Ese archivo no es una imagen.', true); return; }
   const url = URL.createObjectURL(b), im = new Image();
   im.onload = () => {
-    S.img = im; S.name = (name || b.name || 'diseno').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '_') || 'diseno';
+    S.img = im; S.ai = null; S.hasAlpha = hasAlpha(im); S.name = (name || b.name || 'diseno').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '_') || 'diseno';
     S.base = null; msg(''); rebuild();
   };
   im.onerror = () => msg('No se pudo abrir esa imagen. Prueba guardarla como JPG o PNG.', true);
@@ -230,6 +243,68 @@ function target() {
   return [W, H];
 }
 let buildId = 0;
+
+/* ---------- mejora con IA (Real-ESRGAN x4 con ONNX Runtime, igual que el Mejorador) ---------- */
+const MAX_X4_MP = 100;
+function hasAlpha(im) {
+  const c = document.createElement('canvas'), w = Math.min(512, im.naturalWidth), h = Math.min(512, im.naturalHeight);
+  c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data; for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true; return false;
+}
+let ORT = null, SESS = null, EP = null;
+function loadOrt() {
+  if (ORT) return ORT;
+  return ORT = new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'vendor/ort/ort.min.js'; s.onload = ok; s.onerror = () => { ORT = null; ko(new Error('no se pudo cargar el motor de IA')); }; document.head.append(s); });
+}
+async function aiSession() {
+  if (SESS) return SESS;
+  if (location.protocol === 'file:') throw new Error('la IA funciona desde GitHub Pages o un servidor, no abriendo el archivo con doble clic');
+  await loadOrt();
+  ort.env.wasm.wasmPaths = new URL('vendor/ort/', location.href).href;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+  try { if (navigator.gpu && await navigator.gpu.requestAdapter()) EP = 'webgpu'; } catch (e) {}
+  EP = EP || 'wasm';
+  const url = 'models/realesr-general-x4v3-media.onnx';
+  try { SESS = await ort.InferenceSession.create(url, { executionProviders: [EP], graphOptimizationLevel: 'all' }); }
+  catch (e) { if (EP !== 'webgpu') throw e; EP = 'wasm'; SESS = await ort.InferenceSession.create(url, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }); }
+  $('#aiInfo').textContent = EP === 'webgpu' ? 'IA lista · usa la placa de video (WebGPU).' : `IA lista · sin WebGPU, usa el procesador${ort.env.wasm.numThreads > 1 ? ` con ${ort.env.wasm.numThreads} núcleos` : ''}: funciona, pero más lento.`;
+  return SESS;
+}
+async function aiSource() { // la original agrandada x4 por la IA (se guarda para no repetirla al cambiar los cm)
+  if (S.ai && S.ai.img === S.img) return S.ai.cv;
+  const im = S.img, w = im.naturalWidth, h = im.naturalHeight;
+  if (w * h * 16 / 1e6 > MAX_X4_MP) return im;
+  busy(true, 'Cargando la IA…');
+  const sess = await aiSession();
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(im, 0, 0);
+  const px = x.getImageData(0, 0, w, h).data, t0 = Date.now();
+  const T = EP === 'webgpu' ? 256 : 128, P = 10, B = T + 2 * P, SC = 4, OW = w * SC, out = new ImageData(OW, h * SC), od = out.data;
+  const inp = new Float32Array(3 * B * B), plane = B * B, name = sess.inputNames[0], tiles = [];
+  for (let y = 0; y < h; y += T) for (let xx = 0; xx < w; xx += T) tiles.push([xx, y]);
+  for (let n = 0; n < tiles.length; n++) {
+    if (S.img !== im) throw new Error('se cambió la imagen');
+    const [x0, y0] = tiles[n];
+    for (let yy = 0; yy < B; yy++) {
+      const sy = Math.min(h - 1, Math.max(0, y0 - P + yy));
+      for (let xx = 0; xx < B; xx++) { const sx = Math.min(w - 1, Math.max(0, x0 - P + xx)), i = (sy * w + sx) * 4, o = yy * B + xx; inp[o] = px[i] / 255; inp[plane + o] = px[i + 1] / 255; inp[2 * plane + o] = px[i + 2] / 255; }
+    }
+    const res = await sess.run({ [name]: new ort.Tensor('float32', inp, [1, 3, B, B]) });
+    const tt = res[sess.outputNames[0]], d = await tt.getData(), OB = B * SC, op = OB * OB, cw = Math.min(T, w - x0) * SC, ch = Math.min(T, h - y0) * SC, off = P * SC;
+    for (let yy = 0; yy < ch; yy++) {
+      let si = (off + yy) * OB + off, di = ((y0 * SC + yy) * OW + x0 * SC) * 4;
+      for (let xx = 0; xx < cw; xx++, si++, di += 4) { od[di] = d[si] * 255 + 0.5; od[di + 1] = d[op + si] * 255 + 0.5; od[di + 2] = d[2 * op + si] * 255 + 0.5; od[di + 3] = 255; }
+    }
+    if (tt.dispose) tt.dispose();
+    busy(true, `Mejorando con IA… ${Math.round((n + 1) / tiles.length * 100)} %`);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const cv = document.createElement('canvas'); cv.width = OW; cv.height = h * SC; cv.getContext('2d').putImageData(out, 0, 0);
+  S.ai = { img: im, cv, secs: Math.round((Date.now() - t0) / 1000) };
+  busy(true);
+  return cv;
+}
+
 async function rebuild() {
   if (!S.img) return;
   const [W, H] = target(), id = ++buildId;
@@ -237,30 +312,69 @@ async function rebuild() {
   if (W * H / 1e6 > MAXMP) { msg(`Ese tamaño da ${fmtPx(W, H)}: es demasiado grande para procesarlo en el navegador. Usa un ancho menor.`, true); return; }
   busy(true);
   try {
-    const bmp = await createImageBitmap(S.img, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' });
+    const useAI = $('#ai').checked && W / S.img.naturalWidth > 1.05;
+    const src = useAI ? await aiSource() : S.img;
+    if (id !== buildId) return;
+    const bmp = await createImageBitmap(src, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' });
     if (id !== buildId) return;
     cvB.width = W; cvB.height = H; const x = cvB.getContext('2d', { willReadFrequently: true });
     x.clearRect(0, 0, W, H); x.drawImage(bmp, 0, 0); if (bmp.close) bmp.close();
     S.base = x.getImageData(0, 0, W, H); S.W = W; S.H = H;
+    if (useAI && S.hasAlpha) { // la IA trabaja sin transparencia: se devuelve la del original
+      const ab = await createImageBitmap(S.img, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }), t = document.createElement('canvas');
+      t.width = W; t.height = H; const tx = t.getContext('2d', { willReadFrequently: true }); tx.drawImage(ab, 0, 0); if (ab.close) ab.close();
+      const ad = tx.getImageData(0, 0, W, H).data, bd = S.base.data; for (let i = 3; i < bd.length; i += 4) bd[i] = ad[i];
+      x.putImageData(S.base, 0, 0);
+    }
+    $('#tagB').textContent = useAI ? 'Mejorada con IA' : 'Original';
+    if (mode === 'color' && !picked) { const c = borderColor(); if (c) $('#bgColor').value = c; }
     cvA.width = W; cvA.height = H;
     S.out = new ImageData(W, H);
     process();
     setZoom('fit'); show();
-  } catch (e) { msg('No se pudo preparar la imagen: ' + e.message, true); busy(false); }
+  } catch (e) {
+    console.error(e);
+    msg(/memory|alloc|buffer|device/i.test(e.message) ? 'La IA no tiene memoria suficiente para esta imagen en este equipo. Desactiva «Mejorar con IA» o usa una imagen más chica.' : 'No se pudo preparar la imagen: ' + e.message, true); busy(false);
+  }
+}
+
+/* ---------- color del fondo ---------- */
+function bgRGB() {
+  if (mode === 'white') return [255, 255, 255];
+  if (mode === 'black') return [0, 0, 0];
+  const h = $('#bgColor').value; return [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16));
+}
+// cuánto se separa un color del fondo: 0 = es el fondo, 1 = nada de fondo (como «color a transparencia»)
+function sepOf(r, g, b, C) {
+  let a = 0;
+  for (const [c, k] of [[r, C[0]], [g, C[1]], [b, C[2]]]) {
+    const d = c > k ? (c - k) / Math.max(1, 255 - k) : c < k ? (k - c) / Math.max(1, k) : 0;
+    if (d > a) a = d;
+  }
+  return a;
+}
+function borderColor() { // el color más frecuente del borde (agrupado de a 16 niveles)
+  const d = S.base.data, W = S.W, H = S.H, cnt = new Map(); let best = null, bn = 0;
+  const add = i => { const p = i * 4; if (d[p + 3] < 128) return; const k = (d[p] >> 4) << 8 | (d[p + 1] >> 4) << 4 | (d[p + 2] >> 4); const e = cnt.get(k) || [0, 0, 0, 0]; e[0]++; e[1] += d[p]; e[2] += d[p + 1]; e[3] += d[p + 2]; cnt.set(k, e); if (e[0] > bn) { bn = e[0]; best = e; } };
+  const step = Math.max(1, Math.floor((W + H) / 2000));
+  for (let x = 0; x < W; x += step) { add(x); add((H - 1) * W + x); }
+  for (let y = 0; y < H; y += step) { add(y * W); add(y * W + W - 1); }
+  if (!best) return null;
+  return '#' + [best[1], best[2], best[3]].map(v => Math.round(v / best[0]).toString(16).padStart(2, '0')).join('');
 }
 
 /* ---------- el proceso: fondo → contraer → corregir borde → alfa 0/255 ---------- */
 function process() {
   if (!S.base) return;
   const t0 = performance.now(), W = S.W, H = S.H, N = W * H, src = S.base.data, out = S.out.data;
-  const white = mode === 'white', tol = +$('#tol').value, only = $('#onlyBg').checked, choke = +$('#choke').value, decon = $('#decon').checked;
-  const lo = 255 - tol, ht = $('#ht').checked;
+  const C = bgRGB(), tol = +$('#tol').value, only = $('#onlyBg').checked, choke = +$('#choke').value, decon = $('#decon').checked;
+  const ht = $('#ht').checked, [R0, G0, B0] = C;
   // 1) qué píxeles son "color de fondo" (o ya eran transparentes)
   const isBg = new Uint8Array(N);
   for (let i = 0, p = 0; i < N; i++, p += 4) {
     if (src[p + 3] < 128) { isBg[i] = 1; continue; }
     const r = src[p], g = src[p + 1], b = src[p + 2];
-    isBg[i] = white ? (r >= lo && g >= lo && b >= lo) : (r <= tol && g <= tol && b <= tol);
+    isBg[i] = Math.abs(r - R0) <= tol && Math.abs(g - G0) <= tol && Math.abs(b - B0) <= tol;
   }
   // 2) solo el fondo: lo conectado con los bordes de la imagen
   let bg = isBg;
@@ -275,7 +389,7 @@ function process() {
       if (i >= W) seed(i - W); if (i < N - W) seed(i + W);
     }
   }
-  if (ht) { halftone(src, out, bg, W, H, white, tol); return finish(bg, N, t0); }
+  if (ht) { halftone(src, out, bg, W, H, C, tol); return finish(bg, N, t0); }
   // 3) contraer el borde: la figura pierde «choke» px que tocan el fondo
   for (let k = 0; k < choke; k++) {
     const add = [];
@@ -304,8 +418,7 @@ function process() {
     if (bg[i]) { out[p] = out[p + 1] = out[p + 2] = out[p + 3] = 0; continue; }
     let r = src[p], g = src[p + 1], b = src[p + 2];
     if (edge && edge[i]) { // saca la mezcla con el fondo (como «color a transparencia») y deja el píxel opaco
-      if (white) { const a = Math.max(255 - r, 255 - g, 255 - b) / 255; if (a > 0.15) { r = 255 - (255 - r) / a; g = 255 - (255 - g) / a; b = 255 - (255 - b) / a; } }
-      else { const a = Math.max(r, g, b) / 255; if (a > 0.15) { r /= a; g /= a; b /= a; } }
+      const a = sepOf(r, g, b, C); if (a > 0.15) { r = C[0] + (r - C[0]) / a; g = C[1] + (g - C[1]) / a; b = C[2] + (b - C[2]) / a; }
     }
     out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
   }
@@ -319,7 +432,7 @@ function finish(bg, N, t0) {
 }
 /* ---------- semitono: lo que se funde con el fondo pasa a puntos sólidos ---------- */
 let shape = 'round';
-function halftone(src, out, bg, W, H, white, tol) {
+function halftone(src, out, bg, W, H, C, tol) {
   const lpi = +$('#lpi').value, ang = +$('#ang').value * Math.PI / 180, hi = +$('#solid').value / 100, lo = tol / 255;
   const cell = DPI / lpi, ca = Math.cos(ang) / cell, sa = Math.sin(ang) / cell, span = Math.max(1e-3, hi - lo), PI = Math.PI;
   for (let y = 0; y < H; y++) {
@@ -329,7 +442,7 @@ function halftone(src, out, bg, W, H, white, tol) {
       if (bg[i]) { out[p] = out[p + 1] = out[p + 2] = out[p + 3] = 0; continue; }
       const r = src[p], g = src[p + 1], b = src[p + 2];
       // cuánto se separa del fondo (0 = fondo puro, 1 = nada de fondo)
-      const a = white ? Math.max(255 - r, 255 - g, 255 - b) / 255 : Math.max(r, g, b) / 255;
+      const a = sepOf(r, g, b, C);
       if (a >= hi || a <= lo) { out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255; continue; } // sólido (o negro/blanco propio del diseño)
       const cov = (a - lo) / span, xc = x + 0.5;
       let u = xc * ca + yc * sa, v = yc * ca - xc * sa; u -= Math.floor(u) + 0.5; v -= Math.floor(v) + 0.5;
@@ -341,8 +454,7 @@ function halftone(src, out, bg, W, H, white, tol) {
       if (!on) { out[p] = out[p + 1] = out[p + 2] = out[p + 3] = 0; continue; }
       // color sin la mezcla con el fondo
       const k = Math.max(a, 0.2);
-      if (white) { out[p] = 255 - (255 - r) / k; out[p + 1] = 255 - (255 - g) / k; out[p + 2] = 255 - (255 - b) / k; }
-      else { out[p] = r / k; out[p + 1] = g / k; out[p + 2] = b / k; }
+      out[p] = C[0] + (r - C[0]) / k; out[p + 1] = C[1] + (g - C[1]) / k; out[p + 2] = C[2] + (b - C[2]) / k;
       out[p + 3] = 255;
     }
   }
@@ -362,7 +474,7 @@ document.querySelectorAll('#shapeSeg button').forEach(b => b.addEventListener('c
 updHt();
 let timer = 0;
 function later() { if (!S.base) return; busy(true); clearTimeout(timer); timer = setTimeout(process, 60); }
-function busy(on) { $('#busy').hidden = !on; $('#dl').disabled = on || !S.done; }
+function busy(on, text) { $('#busy').hidden = !on; $('#busy').textContent = text || 'Procesando…'; $('#dl').disabled = on || !S.done; }
 
 /* ---------- controles ---------- */
 let mode = 'black';
@@ -371,11 +483,31 @@ function seg(id, attr, cb) {
     document.querySelectorAll(`#${id} button`).forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]);
   }));
 }
-seg('modeSeg', 'm', v => { mode = v; later(); });
+let picked = false, picking = false;
+seg('modeSeg', 'm', v => {
+  mode = v; $('#colorRow').hidden = v !== 'color';
+  if (v === 'color' && !picked && S.base) { const c = borderColor(); if (c) $('#bgColor').value = c; }
+  if (v !== 'color') setPicking(false);
+  later();
+});
+$('#bgColor').addEventListener('input', () => { picked = true; later(); });
+function setPicking(on) { picking = on; view.classList.toggle('picking', on); $('#pick').setAttribute('aria-pressed', on); $('#pick').textContent = on ? 'Haz clic en el fondo…' : 'Cuentagotas'; }
+$('#pick').addEventListener('click', () => setPicking(!picking));
+view.addEventListener('pointerdown', e => {
+  if (!picking || !S.base) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  const r = view.getBoundingClientRect(), k = scaleNow(), x = Math.floor((e.clientX - r.left - S.pan.x) / k), y = Math.floor((e.clientY - r.top - S.pan.y) / k);
+  if (x < 0 || y < 0 || x >= S.W || y >= S.H) return;
+  const d = S.base.data; let s = [0, 0, 0], n = 0;
+  for (let yy = Math.max(0, y - 2); yy <= Math.min(S.H - 1, y + 2); yy++) for (let xx = Math.max(0, x - 2); xx <= Math.min(S.W - 1, x + 2); xx++) { const p = (yy * S.W + xx) * 4; s[0] += d[p]; s[1] += d[p + 1]; s[2] += d[p + 2]; n++; }
+  $('#bgColor').value = '#' + s.map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
+  picked = true; setPicking(false); later();
+}, true);
 $('#tol').addEventListener('input', e => { $('#tolO').textContent = e.target.value; later(); });
 $('#choke').addEventListener('input', e => { $('#chokeO').textContent = e.target.value + ' px'; later(); });
 ['#onlyBg', '#decon'].forEach(s => $(s).addEventListener('change', later));
 let wTimer = 0;
+$('#ai').addEventListener('change', () => { updSum(); rebuild(); });
 $('#wcm').addEventListener('input', () => { updSum(); clearTimeout(wTimer); wTimer = setTimeout(rebuild, 400); });
 document.querySelectorAll('#presets button').forEach(b => b.addEventListener('click', () => { $('#wcm').value = b.dataset.w; rebuild(); }));
 seg('viewSeg', 'v', v => {
@@ -392,8 +524,11 @@ function updSum() {
   $('#info').textContent = `Original ${fmtPx(iw, ih)} → ${fmtPx(W, H)}`;
   $('#sum').innerHTML = `<dt>Medida final</dt><dd>${cm(W)} × ${cm(H)} cm</dd><dt>Archivo</dt><dd>${fmtPx(W, H)} · ${DPI} dpi</dd><dt>La original hoy rinde</dt><dd>${cm(iw)} × ${cm(ih)} cm</dd>`;
   const w = $('#warn');
-  w.hidden = f <= 1.5;
-  if (f > 1.5) w.textContent = `La imagen se agranda ${f.toFixed(1).replace('.', ',')} veces: puede verse borrosa impresa. Para mejores bordes, mejórala antes con el Mejorador de imágenes con IA.`;
+  const ai = $('#ai').checked, big = iw * ih * 16 / 1e6 > MAX_X4_MP;
+  w.hidden = f <= 1.5 || (ai && !big);
+  if (f > 1.5) w.textContent = big && ai
+    ? `La imagen es demasiado grande para mejorarla con IA (máx. unos 2500 × 2500 px); se agranda sin IA ${f.toFixed(1).replace('.', ',')} veces.`
+    : `La imagen se agranda ${f.toFixed(1).replace('.', ',')} veces: puede verse borrosa impresa. Activa «Mejorar con IA al agrandar».`;
 }
 
 /* ---------- comparador ---------- */
@@ -469,7 +604,7 @@ $('#dl').addEventListener('click', async () => {
   if (!S.done) return;
   const blob = await new Promise(r => cvA.toBlob(r, 'image/png'));
   if (!blob) { msg('El navegador no pudo crear el PNG (demasiado grande). Prueba un ancho menor.', true); return; }
-  const out = setDpi(await blob.arrayBuffer(), DPI), fname = `${S.name}_${mode === 'white' ? 'sin_blanco' : 'sin_negro'}${$('#ht').checked ? '_semitono' + $('#lpi').value : ''}_${cm(S.W).replace(',', '.')}cm_300dpi.png`;
+  const out = setDpi(await blob.arrayBuffer(), DPI), fname = `${S.name}_${mode === 'white' ? 'sin_blanco' : mode === 'black' ? 'sin_negro' : 'sin_fondo'}${$('#ht').checked ? '_semitono' + $('#lpi').value : ''}_${cm(S.W).replace(',', '.')}cm_300dpi.png`;
   const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = fname; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000); msg(`Descargado: ${fname}`);
 });
