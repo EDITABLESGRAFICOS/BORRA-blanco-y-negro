@@ -58,6 +58,8 @@ aside{display:grid;gap:14px}
 .panel h2{font-size:17px;font-weight:800;margin-bottom:10px}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
 .seg.four{grid-template-columns:repeat(4,1fr)}
+.seg.three{grid-template-columns:repeat(3,1fr)}.seg.three button{min-height:42px;font-size:14px}
+.panel.off{opacity:.5}.panel.off .note{display:block}.note{display:none;font-size:13px;font-weight:700;color:var(--ink);margin:6px 0 0}
 .seg button{min-height:48px;border:0;background:transparent;cursor:pointer;font-weight:800;line-height:1.1}
 .seg.four button{min-height:42px;font-size:14px}
 .seg button small{display:block;font-weight:500;font-size:12px;color:var(--mute)}
@@ -133,12 +135,33 @@ footer b{color:#fff}
       <p class="hint">Borra solo el color conectado con los bordes de la imagen y respeta el que está dentro del diseño (contornos, ojos, letras). Desactívalo para borrarlo en toda la imagen.</p>
     </div>
 
-    <div class="panel">
+    <div class="panel" id="edgePanel">
       <h2>Bordes limpios</h2>
       <label class="row" for="choke">Contraer el borde <output id="chokeO">1 px</output></label>
       <input id="choke" type="range" min="0" max="4" value="1">
       <label class="row">Corregir el color del borde <input id="decon" type="checkbox" checked></label>
       <p class="hint">Contraer quita la franja de transición; corregir el color saca el tinte gris o negro que deja el fondo en el filo. Juntos evitan el halo al imprimir.</p>
+      <p class="note">Con el semitono activo, el borde lo resuelve el semitono: estos ajustes no se usan.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Semitono para brillos y degradados</h2>
+      <label class="row">Convertir degradados en puntos <input id="ht" type="checkbox"></label>
+      <p class="hint" style="margin-top:0">Los brillos, humos, sombras y degradados que se funden con el fondo se convierten en puntos sólidos en lugar de cortarse. Ideal para estampar sobre prenda negra.</p>
+      <div id="htCtl" hidden>
+        <div class="seg three" role="group" aria-label="Forma del punto" id="shapeSeg" style="margin-top:10px">
+          <button data-s="round" aria-pressed="true">Redondo</button>
+          <button data-s="square" aria-pressed="false">Cuadrado</button>
+          <button data-s="line" aria-pressed="false">Línea</button>
+        </div>
+        <label class="row" for="lpi">Lineatura <output id="lpiO">45 LPI</output></label>
+        <input id="lpi" type="range" min="20" max="85" value="45">
+        <label class="row" for="ang">Ángulo <output id="angO">22,5°</output></label>
+        <input id="ang" type="range" min="0" max="90" step="0.5" value="22.5">
+        <label class="row" for="solid">Sólido desde <output id="solidO">80 %</output></label>
+        <input id="solid" type="range" min="40" max="100" value="80">
+        <p class="hint" id="htInfo"></p>
+      </div>
     </div>
 
     <div class="panel">
@@ -231,7 +254,7 @@ function process() {
   if (!S.base) return;
   const t0 = performance.now(), W = S.W, H = S.H, N = W * H, src = S.base.data, out = S.out.data;
   const white = mode === 'white', tol = +$('#tol').value, only = $('#onlyBg').checked, choke = +$('#choke').value, decon = $('#decon').checked;
-  const lo = 255 - tol;
+  const lo = 255 - tol, ht = $('#ht').checked;
   // 1) qué píxeles son "color de fondo" (o ya eran transparentes)
   const isBg = new Uint8Array(N);
   for (let i = 0, p = 0; i < N; i++, p += 4) {
@@ -252,6 +275,7 @@ function process() {
       if (i >= W) seed(i - W); if (i < N - W) seed(i + W);
     }
   }
+  if (ht) { halftone(src, out, bg, W, H, white, tol); return finish(bg, N, t0); }
   // 3) contraer el borde: la figura pierde «choke» px que tocan el fondo
   for (let k = 0; k < choke; k++) {
     const add = [];
@@ -285,11 +309,57 @@ function process() {
     }
     out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255;
   }
+  finish(bg, N, t0);
+}
+function finish(bg, N, t0) {
   cvA.getContext('2d').putImageData(S.out, 0, 0);
   S.done = true; busy(false); updSum();
-  let kept = 0; for (let i = 0; i < N; i++) kept += !bg[i];
+  const o = S.out.data; let kept = 0; for (let i = 3; i < o.length; i += 4) kept += o[i] ? 1 : 0;
   msg(kept ? `Listo en ${Math.round(performance.now() - t0)} ms. Arrastra el control para comparar; usa 100% para revisar los bordes.` : 'Se borró toda la imagen: baja la tolerancia o revisa si el fondo es negro o blanco.', !kept);
 }
+/* ---------- semitono: lo que se funde con el fondo pasa a puntos sólidos ---------- */
+let shape = 'round';
+function halftone(src, out, bg, W, H, white, tol) {
+  const lpi = +$('#lpi').value, ang = +$('#ang').value * Math.PI / 180, hi = +$('#solid').value / 100, lo = tol / 255;
+  const cell = DPI / lpi, ca = Math.cos(ang) / cell, sa = Math.sin(ang) / cell, span = Math.max(1e-3, hi - lo), PI = Math.PI;
+  for (let y = 0; y < H; y++) {
+    const yc = y + 0.5;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x, p = i * 4;
+      if (bg[i]) { out[p] = out[p + 1] = out[p + 2] = out[p + 3] = 0; continue; }
+      const r = src[p], g = src[p + 1], b = src[p + 2];
+      // cuánto se separa del fondo (0 = fondo puro, 1 = nada de fondo)
+      const a = white ? Math.max(255 - r, 255 - g, 255 - b) / 255 : Math.max(r, g, b) / 255;
+      if (a >= hi || a <= lo) { out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = 255; continue; } // sólido (o negro/blanco propio del diseño)
+      const cov = (a - lo) / span, xc = x + 0.5;
+      let u = xc * ca + yc * sa, v = yc * ca - xc * sa; u -= Math.floor(u) + 0.5; v -= Math.floor(v) + 0.5;
+      let on;
+      if (shape === 'square') { const m = Math.sqrt(cov) / 2; on = Math.abs(u) < m && Math.abs(v) < m; }
+      else if (shape === 'line') on = Math.abs(v) < cov / 2;
+      else if (cov <= PI / 4) on = u * u + v * v < cov / PI; // punto redondo con el área exacta
+      else { const du = 0.5 - Math.abs(u), dv = 0.5 - Math.abs(v); on = du * du + dv * dv >= (1 - cov) / PI; } // al juntarse: quedan huecos redondos
+      if (!on) { out[p] = out[p + 1] = out[p + 2] = out[p + 3] = 0; continue; }
+      // color sin la mezcla con el fondo
+      const k = Math.max(a, 0.2);
+      if (white) { out[p] = 255 - (255 - r) / k; out[p + 1] = 255 - (255 - g) / k; out[p + 2] = 255 - (255 - b) / k; }
+      else { out[p] = r / k; out[p + 1] = g / k; out[p + 2] = b / k; }
+      out[p + 3] = 255;
+    }
+  }
+}
+function updHt() {
+  const on = $('#ht').checked; $('#htCtl').hidden = !on; $('#edgePanel').classList.toggle('off', on);
+  const lpi = +$('#lpi').value, cell = DPI / lpi;
+  $('#htInfo').textContent = `Cada punto ocupa una celda de ${cell.toFixed(1).replace('.', ',')} px a 300 dpi (${lpi} líneas por pulgada). Para DTF suelen usarse entre 35 y 55 LPI: menos LPI da puntos más grandes y firmes al transferir.`;
+}
+$('#ht').addEventListener('change', () => { updHt(); later(); });
+$('#lpi').addEventListener('input', e => { $('#lpiO').textContent = e.target.value + ' LPI'; updHt(); later(); });
+$('#ang').addEventListener('input', e => { $('#angO').textContent = String(e.target.value).replace('.', ',') + '°'; later(); });
+$('#solid').addEventListener('input', e => { $('#solidO').textContent = e.target.value + ' %'; later(); });
+document.querySelectorAll('#shapeSeg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#shapeSeg button').forEach(x => x.setAttribute('aria-pressed', x === b)); shape = b.dataset.s; later();
+}));
+updHt();
 let timer = 0;
 function later() { if (!S.base) return; busy(true); clearTimeout(timer); timer = setTimeout(process, 60); }
 function busy(on) { $('#busy').hidden = !on; $('#dl').disabled = on || !S.done; }
@@ -399,7 +469,7 @@ $('#dl').addEventListener('click', async () => {
   if (!S.done) return;
   const blob = await new Promise(r => cvA.toBlob(r, 'image/png'));
   if (!blob) { msg('El navegador no pudo crear el PNG (demasiado grande). Prueba un ancho menor.', true); return; }
-  const out = setDpi(await blob.arrayBuffer(), DPI), fname = `${S.name}_${mode === 'white' ? 'sin_blanco' : 'sin_negro'}_${cm(S.W).replace(',', '.')}cm_300dpi.png`;
+  const out = setDpi(await blob.arrayBuffer(), DPI), fname = `${S.name}_${mode === 'white' ? 'sin_blanco' : 'sin_negro'}${$('#ht').checked ? '_semitono' + $('#lpi').value : ''}_${cm(S.W).replace(',', '.')}cm_300dpi.png`;
   const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = fname; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000); msg(`Descargado: ${fname}`);
 });
